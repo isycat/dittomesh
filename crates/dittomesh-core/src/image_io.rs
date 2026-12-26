@@ -1006,6 +1006,17 @@ mod tests {
         let mut slow = Tex2D::new(256, 2, [0.0, 0.0, 0.0, 1.0]);
         slow.data.iter_mut().enumerate().for_each(|(i, px)| px[..3].fill(0.5 + (i % 256) as f32 / 25500.0));
         assert_ne!(slow.pack_rgba8_dithered(false, true), slow.pack_rgba8(false));
+        // Half floats turn a slower one into wide steps, which are no even areas either.
+        let mut slower = Tex2D::new(64, 1024, [0.0, 0.0, 0.0, 1.0]);
+        for (i, px) in slower.data.iter_mut().enumerate() {
+            px[..3].fill(f16_to_f32(f32_to_f16(0.5 + (i / 64) as f32 / 1023.0 * 2.0 / 255.0)));
+        }
+        let packed = slower.pack_rgba8_dithered(false, true);
+        for y in (0..1024).step_by(16) {
+            let mean = |of: &dyn Fn(usize) -> f32| (y * 64..(y + 16) * 64).map(of).sum::<f32>() / 1024.0;
+            let (is, was) = (mean(&|i| f32::from(packed[i * 4])), mean(&|i| slower.data[i][0] * 255.0));
+            assert!((is - was).abs() < 0.12, "Row {y} is {is} instead of {was}");
+        }
     }
 
     #[test]

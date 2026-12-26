@@ -469,19 +469,16 @@ impl Tex2D {
     }
 
     /// Packs linear RGBA floats into RGBA8 bytes using exact IEC sRGB curve (optional triangular dithering to eliminate banding).
-    /// Dithering leaves alone what has no banding: even areas, and numbers that 8 bits hold as they are.
+    /// Dithering leaves alone what has no banding: channels with one value, and numbers that 8 bits hold as they are.
     pub fn pack_rgba8_dithered(&self, srgb: bool, dither: bool) -> Vec<u8> {
         let mut out = vec![0u8; self.data.len() * 4];
         let w = self.width as usize;
         // What is off by less comes from calculating in linear light.
         const EXACT: f32 = 0.02;
-        let is_even = |i: usize, c: &[f32; 4]| {
-            let beside = if i % w > 0 { i - 1 } else { i + usize::from(w > 1) };
-            let above = if i >= w { i - w } else { i + w };
-            self.data[beside] == *c && self.data.get(above).is_none_or(|other| other == c)
-        };
+        // Only of the whole picture: equal texels side by side can be a step of a soft gradient.
+        let even: [bool; 3] = std::array::from_fn(|k| self.data.iter().all(|c| c[k] == self.data[0][k]));
         for (i, c) in self.data.iter().enumerate() {
-            let d = if dither && !is_even(i, c) {
+            let d = if dither {
                 let x = (i % w) as u32;
                 let y = (i / w) as u32;
                 let h1 = hash_u32(x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263));
@@ -492,15 +489,15 @@ impl Tex2D {
             } else {
                 0.0
             };
-            let enc = |v: f32| -> u8 {
-                let cl = v.clamp(0.0, 1.0);
+            let enc = |k: usize| -> u8 {
+                let cl = c[k].clamp(0.0, 1.0);
                 let g = if srgb { linear_to_srgb(cl) } else { cl };
-                let d = if (g * 255.0 - (g * 255.0).round()).abs() < EXACT { 0.0 } else { d };
+                let d = if even[k] || (g * 255.0 - (g * 255.0).round()).abs() < EXACT { 0.0 } else { d };
                 ((g + d).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
             };
-            out[i * 4] = enc(c[0]);
-            out[i * 4 + 1] = enc(c[1]);
-            out[i * 4 + 2] = enc(c[2]);
+            out[i * 4] = enc(0);
+            out[i * 4 + 1] = enc(1);
+            out[i * 4 + 2] = enc(2);
             out[i * 4 + 3] = (c[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         }
         out
