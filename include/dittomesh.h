@@ -1284,6 +1284,8 @@ int32_t dm_mat_stack_push_undo_snapshot(DmMaterialStack* stack);
 /* `texture_format`: 0 PNG, 1 lossless WebP, 2 JPEG for colours without transparency and PNG for the rest. */
 uint8_t* dm_io_export_glb_scene_pbr(const DmScene* scene, DmMeshId mesh_id, const DmSkeleton* skel, const DmMaterialStack* stack, uint32_t texture_format, size_t* out_len);
 uint8_t* dm_mat_stack_export_webp(const DmMaterialStack* stack, uint32_t channel_idx, uint32_t srgb, size_t* out_len);
+/* Fills the space between the UV islands in a picture that was packed from the stack, for a file. It has as many pixels as the texture, with the top row first. Returns 0 if count is another number. */
+int32_t dm_mat_stack_fill_gaps_argb_flipped(const DmMaterialStack* stack, int32_t* pixels, uint32_t count);
 int32_t dm_mesh_surface_consume_dirty_ranges(DmScene* scene, DmMeshId mesh_id, DmDirtyRange* out_ranges, uint32_t max_ranges);
 
 /* One part of a mesh's indices, drawn with the material of one slot. */
@@ -1436,6 +1438,8 @@ uint32_t dm_mat_stack_paint_2d_udim(DmMaterialStack* stack, uint32_t layer_id, f
 uint32_t dm_mat_stack_reproject_strokes(DmMaterialStack* stack, DmScene* scene, DmMeshId mesh_id, uint32_t new_tile_w, uint32_t new_tile_h, uint32_t new_cols, uint32_t new_rows);
 int32_t dm_mat_stack_set_brush_emissive(DmMaterialStack* stack, float r, float g, float b);
 int32_t dm_mat_stack_set_brush_front_face(DmMaterialStack* stack, int32_t enabled, float nx, float ny, float nz);
+// The angle for dm_mat_stack_set_brush_alpha that points the top of the tip along (dx, dy, dz) for a dab at (x, y, z).
+float dm_mat_stack_brush_path_angle(DmMaterialStack* stack, const DmScene* scene, DmMeshId mesh_id, float x, float y, float z, float dx, float dy, float dz, float radius);
 int32_t dm_mat_stack_set_brush_hardness(DmMaterialStack* stack, float hardness);
 int32_t dm_mat_stack_set_brush_symmetry_frame(DmMaterialStack* stack, float ox, float oy, float oz, uint32_t radial_count, uint32_t radial_axis);
 #define DM_USE_CACHED_BRUSH_STAMP 0xFFFFFFFFu

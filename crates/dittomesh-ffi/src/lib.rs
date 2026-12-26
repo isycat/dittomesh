@@ -6690,6 +6690,20 @@ pub unsafe extern "C" fn dm_mat_stack_export_png(
 })
 }
 
+/// Fills the space between the UV islands in a picture that was packed from the stack, for a file. `pixels` has as many as
+/// the texture, with the top row first. Returns 0 if `count` is another number.
+///
+/// # Safety
+/// `pixels` holds `count` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dm_mat_stack_fill_gaps_argb_flipped(stack: *const DmMaterialStack, pixels: *mut i32, count: u32) -> i32 {
+    catch_ffi_panic("dm_mat_stack_fill_gaps_argb_flipped", FfiFallback::ffi_fallback(), || {
+    if stack.is_null() || pixels.is_null() { return 0; }
+    let pixels = unsafe { std::slice::from_raw_parts_mut(pixels.cast::<u32>(), count as usize) };
+    i32::from(blended(stack).fill_picture_gaps(pixels))
+})
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dm_mat_stack_export_webp(
     stack: *const DmMaterialStack,
@@ -11235,6 +11249,31 @@ pub unsafe extern "C" fn dm_mat_stack_set_brush_front_face(
     }
     1
 })
+}
+
+/// The angle for `dm_mat_stack_set_brush_alpha` that points the top of the tip along `(dx, dy, dz)` for a dab at `(x, y, z)`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn dm_mat_stack_brush_path_angle(
+    stack: *mut DmMaterialStack,
+    scene: *mut DmScene,
+    mesh_id: u64,
+    x: f32,
+    y: f32,
+    z: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    radius: f32,
+) -> f32 {
+    catch_ffi_panic("dm_mat_stack_brush_path_angle", FfiFallback::ffi_fallback(), || {
+        if stack.is_null() || scene.is_null() {
+            return 0.0;
+        }
+        let Some(mesh) = (unsafe { surface_of_mut(stack, scene, mesh_id) }) else { return 0.0 };
+        mesh.ensure_ray_bvh();
+        unsafe { &(*stack).inner }.path_angle(mesh, [x, y, z], [dx, dy, dz], radius)
+    })
 }
 
 #[unsafe(no_mangle)]
