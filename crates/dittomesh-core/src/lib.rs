@@ -103,6 +103,8 @@ pub mod uv_ext;
 pub mod uv_pack_pro;
 mod uv_seams;
 pub mod viewport;
+mod jpeg_encode;
+mod webp_encode;
 pub mod webp_io;
 pub mod weight_paint;
 pub mod zig_ffi;

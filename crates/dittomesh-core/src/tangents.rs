@@ -413,7 +413,7 @@ mod tests {
         for x in 0..4 {
             set.base_color.data[x] = [1.0, 0.0, 0.0, 1.0]; // V = 0, the bottom
         }
-        let glb = export_glb_scene_with_pbr(&make_grid(1.0, 1.0, 1, 1), None, &[], Some(&set), false);
+        let glb = export_glb_scene_with_pbr(&make_grid(1.0, 1.0, 1, 1), None, &[], Some(&set), crate::io_scene::TextureFormat::Png);
         let png = glb.windows(8).position(|w| w == b"\x89PNG\r\n\x1a\n").unwrap();
         let first = image_io::decode_png(&glb[png..], true).unwrap();
         assert!(first.data[12][0] > 0.9 && first.data[12][1] < 0.1, "bottom row last in the file");

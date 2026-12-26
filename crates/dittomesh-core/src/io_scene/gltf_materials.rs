@@ -6,13 +6,17 @@
 //! (`KHR_texture_procedurals`), where other programs find them by name.
 
 use super::surface::{self, Channel, Kind, Look, Tile};
-use super::{SceneMaps, SlotPart, json_escape, push_bv};
+use super::{SceneMaps, SlotPart, TextureFormat, json_escape, push_bv};
 use crate::image_io::{self, PngPixels};
+use crate::jpeg_encode::{self, encode_jpeg_rgba8};
 use crate::material_graph::Tex2D;
 use crate::scene::Mesh;
+use crate::webp_encode::{self, encode_webp_rgba8};
 
 /// What a material without textures looks like, the same as an unpainted mesh.
 const PLAIN: &str = ",\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"roughnessFactor\":0.5}";
+/// Little of a picture is lost at this one.
+const JPEG_QUALITY: u32 = 95;
 const GRAPHS: &str = "KHR_texture_procedurals";
 const GRAPH_NODES: &str = "EXT_texture_procedurals_mx_1_39";
 
@@ -37,14 +41,14 @@ struct Body {
 struct Writer<'a> {
     bin: &'a mut Vec<u8>,
     views: &'a mut Vec<String>,
-    use_webp: bool,
+    format: TextureFormat,
     images: Vec<String>,
     textures: Vec<String>,
     extensions: Vec<&'static str>,
 }
 
 /// Writes the materials of `mesh`, and their textures into `bin`.
-pub(super) fn write(mesh: &Mesh, parts: &[SlotPart], maps: &SceneMaps, use_webp: bool, bin: &mut Vec<u8>, views: &mut Vec<String>) -> Materials {
+pub(super) fn write(mesh: &Mesh, parts: &[SlotPart], maps: &SceneMaps, format: TextureFormat, bin: &mut Vec<u8>, views: &mut Vec<String>) -> Materials {
     let shown = parts.iter().map(|part| part.slot as usize + 1).max().unwrap_or(1);
     let painted = !matches!(maps, SceneMaps::None);
     if !painted && mesh.material_names.is_empty() && mesh.hidden_backs.is_empty() && shown == 1 {
@@ -74,7 +78,7 @@ pub(super) fn write(mesh: &Mesh, parts: &[SlotPart], maps: &SceneMaps, use_webp:
     wanted.append(&mut further);
     let of_parts = parts.iter().map(|part| wanted.iter().position(|(slot, tile, _)| (*slot, *tile) == (part.slot, part.tile)).unwrap_or(0)).collect();
 
-    let mut writer = Writer { bin, views, use_webp, images: Vec::new(), textures: Vec::new(), extensions: Vec::new() };
+    let mut writer = Writer { bin, views, format, images: Vec::new(), textures: Vec::new(), extensions: Vec::new() };
     let image_names = surface::file_names(wanted.iter().map(|(_, _, name)| name.as_str()));
     // Materials that show the same share their textures. Unpacked maps are large, so there is one set at a time.
     let mut written: Vec<(Look, (u32, u32), Body)> = Vec::new();
@@ -215,10 +219,10 @@ impl Writer<'_> {
     }
 
     /// Embeds a picture and returns the number of its texture.
-    fn embed(&mut self, name: &str, encoded: &[u8], webp: bool) -> usize {
+    fn embed(&mut self, name: &str, encoded: &[u8], mime: &str) -> usize {
         let view = push_bv(self.bin, self.views, encoded, None);
         let image = self.images.len();
-        let mime = if webp { "image/webp" } else { "image/png" };
+        let webp = mime == "image/webp";
         self.images.push(format!("{{\"name\":\"{name}\",\"bufferView\":{view},\"mimeType\":\"{mime}\"}}"));
         if webp {
             self.uses("EXT_texture_webp");
@@ -234,10 +238,19 @@ impl Writer<'_> {
     /// `fine` is for pictures that 256 steps are too few for.
     fn picture(&mut self, name: &str, tex: &Tex2D, pixels: PngPixels, fine: bool, srgb: bool, dither: bool) -> usize {
         let tex = tex.flipped_v();
-        // WebP has 256 steps at most.
-        let webp = self.use_webp && !fine;
-        let encoded = if webp { image_io::encode_webp_lossless(&tex, srgb) } else { image_io::encode_png_as(&tex, pixels, fine, srgb, dither) };
-        self.embed(name, &encoded, webp)
+        let side = tex.width.max(tex.height);
+        let bytes = |dither: bool| tex.pack_rgba8_dithered(srgb, dither);
+        // WebP and JPEG have 256 steps at most.
+        match self.format {
+            TextureFormat::Webp if !fine && side <= webp_encode::MAX_SIDE => {
+                self.embed(name, &encode_webp_rgba8(tex.width, tex.height, &bytes(dither)), "image/webp")
+            }
+            // Only for colours: a JPEG has no alpha, and its faults show in normals and in numbers. A single pixel stays exact.
+            TextureFormat::Jpeg if !fine && srgb && matches!(pixels, PngPixels::Rgb) && (2..=jpeg_encode::MAX_SIDE).contains(&side) => {
+                self.embed(name, &encode_jpeg_rgba8(tex.width, tex.height, &bytes(false), JPEG_QUALITY), "image/jpeg")
+            }
+            _ => self.embed(name, &image_io::encode_png_as(&tex, pixels, fine, srgb, dither), "image/png"),
+        }
     }
 
     /// The picture of a channel. One that is the same all over needs a single pixel.
@@ -247,10 +260,8 @@ impl Writer<'_> {
             tex = Tex2D { width: 1, height: 1, data: vec![tex.data[0]] };
         }
         let name = format!("{image_name}_{}", channel.name);
-        if self.use_webp && !channel.fine {
-            return self.embed(&name, &image_io::encode_webp_lossless(&tex.flipped_v(), channel.kind == Kind::Color3), true);
-        }
-        self.embed(&name, &surface::encode_channel(&tex, channel), false)
+        let pixels = if channel.kind == Kind::Float { PngPixels::Gray } else { PngPixels::Rgb };
+        self.picture(&name, &tex, pixels, channel.fine, channel.kind == Kind::Color3, false)
     }
 
     /// A material with textures. The names of its images begin with `name`.

@@ -6474,11 +6474,11 @@ pub unsafe extern "C" fn dm_io_export_glb_scene_pbr(
     mesh_id: u64,
     skel: *const DmSkeleton,
     stack: *const DmMaterialStack,
-    use_webp: u32,
+    texture_format: u32,
     out_len: *mut usize,
 ) -> *mut u8 {
     let stack = stack.cast_mut();
-    unsafe { dm_io_export_glb_scene_with_stacks(scene, mesh_id, skel, &raw const stack, 1, use_webp, out_len) }
+    unsafe { dm_io_export_glb_scene_with_stacks(scene, mesh_id, skel, &raw const stack, 1, texture_format, out_len) }
 }
 
 /// `dm_io_export_glb_scene_pbr` for a mesh with several stacks: each material gets the textures of the stack that belongs to
@@ -6490,15 +6490,21 @@ pub unsafe extern "C" fn dm_io_export_glb_scene_with_stacks(
     skel: *const DmSkeleton,
     stacks: *const *mut DmMaterialStack,
     stack_count: u32,
-    use_webp: u32,
+    texture_format: u32,
     out_len: *mut usize,
 ) -> *mut u8 {
+    use dittomesh_core::io_scene::TextureFormat;
+    let format = match texture_format {
+        1 => TextureFormat::Webp,
+        2 => TextureFormat::Jpeg,
+        _ => TextureFormat::Png,
+    };
     catch_ffi_panic("dm_io_export_glb_scene_pbr", FfiFallback::ffi_fallback(), || {
     if scene.is_null() { return std::ptr::null_mut(); }
     let Some(mesh) = (unsafe { (*scene).inner.get(mesh_id) }) else { return std::ptr::null_mut(); };
     let (mesh, bones) = exported_rig(mesh, skel);
     let mut stacks = unsafe { stacks_in(stacks, stack_count) };
-    let bytes = dittomesh_core::io_scene::export_glb_scene_with_stacks(&mesh, bones.as_ref(), &[], &shown(&mut stacks), use_webp != 0);
+    let bytes = dittomesh_core::io_scene::export_glb_scene_with_stacks(&mesh, bones.as_ref(), &[], &shown(&mut stacks), format);
     into_boxed_c_bytes(bytes, out_len)
 })
 }

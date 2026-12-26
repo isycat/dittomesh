@@ -1281,7 +1281,8 @@ int32_t dm_mat_stack_cancel_paint_stroke(DmMaterialStack* stack);
 int32_t dm_mat_stack_pack_dirty_pbr(DmMaterialStack* stack, uint32_t* out_base_argb, uint32_t* out_aorm_argb, uint32_t* out_normal_argb, uint32_t* out_emissive_argb, uint32_t pixel_cap, uint32_t full_repack, uint32_t* out_rect4);
 int32_t dm_mat_stack_pack_dirty_base_aorm(DmMaterialStack* stack, uint32_t* out_base_argb, uint32_t* out_aorm_argb, uint32_t pixel_cap, uint32_t full_repack, uint32_t* out_rect4);
 int32_t dm_mat_stack_push_undo_snapshot(DmMaterialStack* stack);
-uint8_t* dm_io_export_glb_scene_pbr(const DmScene* scene, DmMeshId mesh_id, const DmSkeleton* skel, const DmMaterialStack* stack, uint32_t use_webp, size_t* out_len);
+/* `texture_format`: 0 PNG, 1 lossless WebP, 2 JPEG for colours without transparency and PNG for the rest. */
+uint8_t* dm_io_export_glb_scene_pbr(const DmScene* scene, DmMeshId mesh_id, const DmSkeleton* skel, const DmMaterialStack* stack, uint32_t texture_format, size_t* out_len);
 uint8_t* dm_mat_stack_export_webp(const DmMaterialStack* stack, uint32_t channel_idx, uint32_t srgb, size_t* out_len);
 int32_t dm_mesh_surface_consume_dirty_ranges(DmScene* scene, DmMeshId mesh_id, DmDirtyRange* out_ranges, uint32_t max_ranges);
 
@@ -1481,7 +1482,7 @@ int32_t dm_mesh_dynamesh_with_stacks(
 );
 int32_t dm_modifier_apply_with_stacks(DmScene* scene, DmMeshId mesh_id, uint32_t idx, DmMaterialStack* const* stacks, uint32_t stack_count, DmDynaMeshReport* out_report);
 uint32_t dm_mesh_displace_by_stacks(DmScene* scene, DmMeshId mesh_id, DmMaterialStack* const* stacks, uint32_t stack_count, float strength, float midlevel);
-uint8_t* dm_io_export_glb_scene_with_stacks(const DmScene* scene, DmMeshId mesh_id, const DmSkeleton* skel, DmMaterialStack* const* stacks, uint32_t stack_count, uint32_t use_webp, size_t* out_len);
+uint8_t* dm_io_export_glb_scene_with_stacks(const DmScene* scene, DmMeshId mesh_id, const DmSkeleton* skel, DmMaterialStack* const* stacks, uint32_t stack_count, uint32_t texture_format, size_t* out_len);
 /* File `index` of a MaterialX document with an OpenPBR material for every material slot of the mesh: `<name>.mtlx` first, then
    its textures, which belong in `folder` beside it (next to it when that is empty). The buffer holds the length of the path as
    four little-endian bytes, the path in UTF-8, and then the file. NULL after the last one. */

@@ -469,11 +469,19 @@ impl Tex2D {
     }
 
     /// Packs linear RGBA floats into RGBA8 bytes using exact IEC sRGB curve (optional triangular dithering to eliminate banding).
+    /// Dithering leaves alone what has no banding: even areas, and numbers that 8 bits hold as they are.
     pub fn pack_rgba8_dithered(&self, srgb: bool, dither: bool) -> Vec<u8> {
         let mut out = vec![0u8; self.data.len() * 4];
         let w = self.width as usize;
+        // What is off by less comes from calculating in linear light.
+        const EXACT: f32 = 0.02;
+        let is_even = |i: usize, c: &[f32; 4]| {
+            let beside = if i % w > 0 { i - 1 } else { i + usize::from(w > 1) };
+            let above = if i >= w { i - w } else { i + w };
+            self.data[beside] == *c && self.data.get(above).is_none_or(|other| other == c)
+        };
         for (i, c) in self.data.iter().enumerate() {
-            let d = if dither {
+            let d = if dither && !is_even(i, c) {
                 let x = (i % w) as u32;
                 let y = (i / w) as u32;
                 let h1 = hash_u32(x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263));
@@ -487,6 +495,7 @@ impl Tex2D {
             let enc = |v: f32| -> u8 {
                 let cl = v.clamp(0.0, 1.0);
                 let g = if srgb { linear_to_srgb(cl) } else { cl };
+                let d = if (g * 255.0 - (g * 255.0).round()).abs() < EXACT { 0.0 } else { d };
                 ((g + d).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
             };
             out[i * 4] = enc(c[0]);

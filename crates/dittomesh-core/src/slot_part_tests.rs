@@ -203,7 +203,7 @@ fn files_have_the_layers_of_every_material() {
     };
     let (red, blue) = (flat(RED), flat(BLUE));
     let stacks = [(Some(0), &red), (Some(1), &blue)];
-    let glb = crate::io_scene::export_glb_scene_with_stacks(&mesh, None, &[], &stacks, false);
+    let glb = crate::io_scene::export_glb_scene_with_stacks(&mesh, None, &[], &stacks, crate::io_scene::TextureFormat::Png);
     let json = String::from_utf8_lossy(&glb[20..]).into_owned();
     assert_eq!(json.matches("\"baseColorTexture\"").count(), 2);
     assert_eq!(json.matches("\"primitives\"").count(), 1);

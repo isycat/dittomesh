@@ -13,7 +13,8 @@ use std::collections::BTreeMap;
 
 use crate::deflate::{adler32, filter_rows, paeth, zlib_encode};
 use crate::material_graph::{ColorDepth, PbrTextureSet, Tex2D, f16_to_f32, f32_to_f16, linear_to_srgb, srgb_to_linear};
-pub use crate::webp_io::{decode_webp, encode_webp_lossless, is_webp};
+pub use crate::webp_encode::encode_webp_lossless;
+pub use crate::webp_io::{decode_webp, is_webp};
 
 // ============================================================================
 // CRC32 + Adler32 + Full RFC 1951 INFLATE / Zlib Encode-Decode
@@ -994,6 +995,18 @@ pub fn decode_tga(bytes: &[u8], decode_srgb: bool) -> Result<Tex2D, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dithering_changes_only_what_would_have_bands() {
+        let even = Tex2D::new(16, 16, [0.123, 0.456, 0.789, 1.0]);
+        assert_eq!(even.pack_rgba8_dithered(true, true), even.pack_rgba8(true));
+        let mut exact = Tex2D::new(256, 2, [0.0, 0.0, 0.0, 1.0]);
+        exact.data.iter_mut().enumerate().for_each(|(i, px)| px[..3].fill((i % 256) as f32 / 255.0));
+        assert_eq!(exact.pack_rgba8_dithered(false, true), exact.pack_rgba8(false));
+        let mut slow = Tex2D::new(256, 2, [0.0, 0.0, 0.0, 1.0]);
+        slow.data.iter_mut().enumerate().for_each(|(i, px)| px[..3].fill(0.5 + (i % 256) as f32 / 25500.0));
+        assert_ne!(slow.pack_rgba8_dithered(false, true), slow.pack_rgba8(false));
+    }
 
     #[test]
     fn png_keeps_every_number() {

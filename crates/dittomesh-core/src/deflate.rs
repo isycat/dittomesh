@@ -50,7 +50,7 @@ pub(crate) fn adler32(data: &[u8]) -> u32 {
     b << 16 | a
 }
 
-fn parallel_map<T: Send>(count: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(crate) fn parallel_map<T: Send>(count: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let mut out: Vec<Option<T>> = (0..count).map(|_| None).collect();
     let slots = out.as_mut_ptr() as usize;
     parallel_for(count, 1, |from, to| {

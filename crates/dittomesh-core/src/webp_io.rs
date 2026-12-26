@@ -1,13 +1,12 @@
-//! Zero-Dependency RFC 9649 WebP Lossless (VP8L) Encoder & Decoder (`webp_io.rs`).
+//! Zero-Dependency RFC 9649 WebP Lossless (VP8L) Decoder (`webp_io.rs`).
 //! - **Decoder**: Supports plain `VP8L` and extended `VP8X` containers, all 4 VP8L transforms
 //!   (Predictor 0..=13, Cross-Color, Subtract-Green, Color-Indexing w/ 1/2/4-bit pixel packing),
 //!   color cache, meta-Huffman entropy images, canonical Huffman prefix codes, and 2D plane-code LZ77.
-//! - **Encoder**: Emits standards-compliant RFC 9649 `VP8L` files using Subtract-Green decorrelation,
-//!   fast hash-chain LZ77 backward matching, and length-limited canonical Huffman prefix codes.
+//! - **Encoder**: in `webp_encode.rs`.
 
 use crate::material_graph::Tex2D;
 
-const DISTANCE_MAP: [(i32, i32); 120] = [
+pub(crate) const DISTANCE_MAP: [(i32, i32); 120] = [
     (0, 1), (1, 0), (1, 1), (-1, 1), (0, 2), (2, 0), (1, 2), (-1, 2),
     (2, 1), (-2, 1), (2, 2), (-2, 2), (0, 3), (3, 0), (1, 3), (-1, 3),
     (3, 1), (-3, 1), (2, 3), (-2, 3), (3, 2), (-3, 2), (0, 4), (4, 0),
@@ -25,16 +24,9 @@ const DISTANCE_MAP: [(i32, i32); 120] = [
     (-6, 7), (7, 6), (-7, 6), (8, 5), (7, 7), (-7, 7), (8, 6), (8, 7),
 ];
 
-const CODE_LENGTH_ORDER: [usize; 19] = [
-    17, 18, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+pub(crate) const CODE_LENGTH_ORDER: [usize; 19] = [
+    17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
 ];
-
-#[inline]
-fn lin_to_srgb_u8(v: f32) -> u8 {
-    let x = v.clamp(0.0, 1.0);
-    let s = if x <= 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
-    (s.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
-}
 
 #[inline]
 fn srgb_u8_to_lin(b: u8) -> f32 {
@@ -112,7 +104,7 @@ impl<'a> BitReader<'a> {
 }
 
 #[inline]
-fn bit_reverse(mut v: u32, len: u32) -> u32 {
+pub(crate) fn bit_reverse(mut v: u32, len: u32) -> u32 {
     let mut r = 0u32;
     for _ in 0..len {
         r = (r << 1) | (v & 1);
@@ -438,7 +430,7 @@ fn add_pixels(a: u32, b: u32) -> u32 {
 }
 
 #[inline]
-fn avg2(a: u32, b: u32) -> u32 {
+pub(crate) fn avg2(a: u32, b: u32) -> u32 {
     (((a ^ b) & 0xfefe_fefe) >> 1).wrapping_add(a & b)
 }
 
@@ -448,7 +440,7 @@ fn clamp_u8(v: i32) -> u32 {
 }
 
 #[inline]
-fn clamp_add_sub_full(a: u32, b: u32, c: u32) -> u32 {
+pub(crate) fn clamp_add_sub_full(a: u32, b: u32, c: u32) -> u32 {
     let mut out = 0u32;
     for shift in [0u32, 8, 16, 24] {
         let va = ((a >> shift) & 0xFF) as i32;
@@ -460,7 +452,7 @@ fn clamp_add_sub_full(a: u32, b: u32, c: u32) -> u32 {
 }
 
 #[inline]
-fn clamp_add_sub_half(a: u32, b: u32) -> u32 {
+pub(crate) fn clamp_add_sub_half(a: u32, b: u32) -> u32 {
     let mut out = 0u32;
     for shift in [0u32, 8, 16, 24] {
         let va = ((a >> shift) & 0xFF) as i32;
@@ -471,7 +463,7 @@ fn clamp_add_sub_half(a: u32, b: u32) -> u32 {
 }
 
 #[inline]
-fn select_predictor(l: u32, t: u32, tl: u32) -> u32 {
+pub(crate) fn select_predictor(l: u32, t: u32, tl: u32) -> u32 {
     let mut pa = 0i32;
     let mut pb = 0i32;
     for shift in [0u32, 8, 16, 24] {
@@ -482,7 +474,7 @@ fn select_predictor(l: u32, t: u32, tl: u32) -> u32 {
         pa += (p - vl).abs();
         pb += (p - vt).abs();
     }
-    if pa <= pb { l } else { t }
+    if pa < pb { l } else { t }
 }
 
 /// Decodes a WebP Lossless (`VP8L` or `VP8X` containing `VP8L`) image into `Tex2D`.
@@ -688,501 +680,10 @@ pub fn decode_webp(bytes: &[u8], decode_srgb: bool) -> Result<Tex2D, String> {
     Ok(out)
 }
 
-// ============================================================================
-// RFC 9649 WebP Lossless (VP8L) Encoder (Subtract-Green + LZ77 + Canonical Huffman)
-// ============================================================================
-
-struct BitWriter {
-    bytes: Vec<u8>,
-    buf: u64,
-    bits: u32,
-}
-
-impl BitWriter {
-    fn with_capacity(cap: usize) -> Self {
-        Self { bytes: Vec::with_capacity(cap), buf: 0, bits: 0 }
-    }
-
-    #[inline]
-    fn write_bits(&mut self, val: u32, n: u32) {
-        if n == 0 {
-            return;
-        }
-        self.buf |= ((val as u64) & ((1u64 << n) - 1)) << self.bits;
-        self.bits += n;
-        while self.bits >= 8 {
-            self.bytes.push((self.buf & 0xFF) as u8);
-            self.buf >>= 8;
-            self.bits -= 8;
-        }
-    }
-
-    fn finish(mut self) -> Vec<u8> {
-        if self.bits > 0 {
-            self.bytes.push((self.buf & 0xFF) as u8);
-        }
-        self.bytes
-    }
-}
-
-#[inline]
-fn encode_prefix_val(val: usize) -> (u32, u32, u32) {
-    debug_assert!(val >= 1);
-    if val <= 4 {
-        return ((val - 1) as u32, 0, 0);
-    }
-    let v = (val - 1) as u32;
-    let highest = 31 - v.leading_zeros();
-    let extra = highest - 1;
-    let second_bit = (v >> extra) & 1;
-    let sym = 2 * highest + second_bit;
-    let extra_val = v & ((1u32 << extra) - 1);
-    (sym, extra, extra_val)
-}
-
-/// Computes valid length-limited (`<= max_len`) canonical Huffman code lengths for `freqs`.
-fn build_huffman_lengths(freqs: &[u32], max_len: u8) -> Vec<u8> {
-    let n = freqs.len();
-    let mut active: Vec<(u32, usize)> = freqs
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &f)| if f > 0 { Some((f, i)) } else { None })
-        .collect();
-    let mut lengths = vec![0u8; n];
-    if active.is_empty() {
-        return lengths;
-    }
-    if active.len() == 1 {
-        lengths[active[0].1] = 1;
-        return lengths;
-    }
-    if active.len() == 2 {
-        lengths[active[0].1] = 1;
-        lengths[active[1].1] = 1;
-        return lengths;
-    }
-
-    // Standard min-heap Huffman tree, capped to `max_len` with Kraft-sum balancing.
-    use std::cmp::Reverse;
-    use std::collections::BinaryHeap;
-    let mut nodes: Vec<(usize, usize)> = Vec::with_capacity(active.len() * 2);
-    let mut heap: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::new();
-    for &(f, sym) in &active {
-        let id = nodes.len();
-        nodes.push((sym, usize::MAX));
-        heap.push(Reverse((f as u64, id)));
-    }
-    while heap.len() > 1 {
-        let Reverse((fa, a)) = heap.pop().unwrap();
-        let Reverse((fb, b)) = heap.pop().unwrap();
-        let id = nodes.len();
-        nodes.push((a, b));
-        heap.push(Reverse((fa + fb, id)));
-    }
-    let root = heap.pop().unwrap().0.1;
-    let mut stack = vec![(root, 0u8)];
-    while let Some((id, depth)) = stack.pop() {
-        let (l, r) = nodes[id];
-        if r == usize::MAX {
-            lengths[l] = depth.max(1);
-        } else {
-            stack.push((l, depth + 1));
-            stack.push((r, depth + 1));
-        }
-    }
-
-    // Clamp depths > max_len and restore exact Kraft sum `== 1 << max_len`.
-    let mut overflow = false;
-    for l in &mut lengths {
-        if *l > max_len {
-            *l = max_len;
-            overflow = true;
-        }
-    }
-    if overflow {
-        active.sort_by(|a, b| b.0.cmp(&a.0));
-        let target: i64 = 1i64 << max_len;
-        let kraft = |ls: &[u8]| -> i64 {
-            ls.iter().filter(|&&l| l > 0).map(|&l| 1i64 << (max_len - l)).sum()
-        };
-        let mut cur = kraft(&lengths);
-        // Oversubscribed (`cur > target`): lengthen lowest-frequency symbols (< max_len).
-        while cur > target {
-            let mut changed = false;
-            for &(_, sym) in active.iter().rev() {
-                let l = lengths[sym];
-                if l > 0 && l < max_len {
-                    lengths[sym] = l + 1;
-                    cur -= 1i64 << (max_len - l - 1);
-                    changed = true;
-                    if cur <= target {
-                        break;
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        // Undersubscribed (`cur < target`): shorten highest-frequency symbols that fit.
-        while cur < target {
-            let mut changed = false;
-            for &(_, sym) in &active {
-                let l = lengths[sym];
-                if l > 1 {
-                    let add = 1i64 << (max_len - l);
-                    if cur + add <= target {
-                        lengths[sym] = l - 1;
-                        cur += add;
-                        changed = true;
-                        if cur == target {
-                            break;
-                        }
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-    }
-    lengths
-}
-
-struct EncTable {
-    codes: Vec<u32>,
-    lens: Vec<u8>,
-    is_single: bool,
-}
-
-fn write_prefix_tree(bw: &mut BitWriter, freqs: &[u32]) -> EncTable {
-    let n = freqs.len();
-    let nonzero: Vec<usize> = freqs
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &f)| if f > 0 { Some(i) } else { None })
-        .collect();
-
-    if nonzero.is_empty() {
-        // Simple 1-symbol code for symbol 0.
-        bw.write_bits(1, 1); // is_simple = 1
-        bw.write_bits(0, 1); // num_symbols - 1 = 0
-        bw.write_bits(0, 1); // is_first_8bits = 0
-        bw.write_bits(0, 1); // sym0 = 0
-        return EncTable { codes: vec![0; n], lens: vec![0; n], is_single: true };
-    }
-    if nonzero.len() == 1 && nonzero[0] < 256 {
-        let s0 = nonzero[0] as u32;
-        bw.write_bits(1, 1);
-        bw.write_bits(0, 1);
-        if s0 <= 1 {
-            bw.write_bits(0, 1);
-            bw.write_bits(s0, 1);
-        } else {
-            bw.write_bits(1, 1);
-            bw.write_bits(s0, 8);
-        }
-        return EncTable { codes: vec![0; n], lens: vec![0; n], is_single: true };
-    }
-    if nonzero.len() == 2 && nonzero[0] < 256 && nonzero[1] < 256 {
-        let s0 = nonzero[0] as u32;
-        let s1 = nonzero[1] as u32;
-        bw.write_bits(1, 1); // is_simple = 1
-        bw.write_bits(1, 1); // num_symbols - 1 = 1 (2 symbols)
-        if s0 <= 1 {
-            bw.write_bits(0, 1);
-            bw.write_bits(s0, 1);
-        } else {
-            bw.write_bits(1, 1);
-            bw.write_bits(s0, 8);
-        }
-        bw.write_bits(s1, 8);
-        let mut codes = vec![0u32; n];
-        let mut lens = vec![0u8; n];
-        codes[s0 as usize] = 0;
-        lens[s0 as usize] = 1;
-        codes[s1 as usize] = 1;
-        lens[s1 as usize] = 1;
-        return EncTable { codes, lens, is_single: false };
-    }
-
-    let lens = build_huffman_lengths(freqs, 15);
-    // RLE-encode `lens` using symbols 0..=18 (code-length alphabet).
-    let mut rle_syms: Vec<(u8, u32, u32)> = Vec::with_capacity(n);
-    let mut i = 0usize;
-    while i < n {
-        let v = lens[i];
-        let mut run = 1usize;
-        while i + run < n && lens[i + run] == v {
-            run += 1;
-        }
-        if v == 0 {
-            let mut rem = run;
-            while rem >= 11 {
-                let take = rem.min(138);
-                rle_syms.push((18, 7, (take - 11) as u32));
-                rem -= take;
-            }
-            while rem >= 3 {
-                let take = rem.min(10);
-                rle_syms.push((17, 3, (take - 3) as u32));
-                rem -= take;
-            }
-            for _ in 0..rem {
-                rle_syms.push((0, 0, 0));
-            }
-        } else {
-            rle_syms.push((v, 0, 0));
-            let mut rem = run - 1;
-            while rem >= 3 {
-                let take = rem.min(6);
-                rle_syms.push((16, 2, (take - 3) as u32));
-                rem -= take;
-            }
-            for _ in 0..rem {
-                rle_syms.push((v, 0, 0));
-            }
-        }
-        i += run;
-    }
-
-    let mut cl_freqs = [0u32; 19];
-    for &(s, _, _) in &rle_syms {
-        cl_freqs[s as usize] += 1;
-    }
-    let cl_lens = build_huffman_lengths(&cl_freqs, 7);
-    let mut cl_counts = [0u32; 8];
-    for &l in &cl_lens {
-        if l > 0 {
-            cl_counts[l as usize] += 1;
-        }
-    }
-    let mut cl_next = [0u32; 8];
-    let mut c = 0u32;
-    for b in 1..=7 {
-        c = (c + cl_counts[b - 1]) << 1;
-        cl_next[b] = c;
-    }
-    let mut cl_codes = [0u32; 19];
-    let cl_single = cl_freqs.iter().filter(|&&f| f > 0).count() <= 1;
-    for s in 0..19 {
-        let l = cl_lens[s];
-        if l > 0 {
-            cl_codes[s] = bit_reverse(cl_next[l as usize], l as u32);
-            cl_next[l as usize] += 1;
-        }
-    }
-
-    // Trim trailing zeros in CODE_LENGTH_ORDER (min 4 entries).
-    let mut num_cl = 19usize;
-    while num_cl > 4 && cl_lens[CODE_LENGTH_ORDER[num_cl - 1]] == 0 {
-        num_cl -= 1;
-    }
-
-    bw.write_bits(0, 1); // is_simple = 0 (normal Huffman tree)
-    bw.write_bits((num_cl - 4) as u32, 4);
-    for k in 0..num_cl {
-        bw.write_bits(cl_lens[CODE_LENGTH_ORDER[k]] as u32, 3);
-    }
-    bw.write_bits(0, 1); // use_max_symbol = 0
-    for &(s, eb, ev) in &rle_syms {
-        if !cl_single {
-            bw.write_bits(cl_codes[s as usize], cl_lens[s as usize] as u32);
-        }
-        if eb > 0 {
-            bw.write_bits(ev, eb);
-        }
-    }
-
-    // Build reversed canonical codes for the data alphabet.
-    let mut counts = [0u32; 16];
-    for &l in &lens {
-        if l > 0 {
-            counts[l as usize] += 1;
-        }
-    }
-    let mut next_code = [0u32; 16];
-    let mut code = 0u32;
-    for b in 1..=15 {
-        code = (code + counts[b - 1]) << 1;
-        next_code[b] = code;
-    }
-    let mut codes = vec![0u32; n];
-    for s in 0..n {
-        let l = lens[s];
-        if l > 0 {
-            codes[s] = bit_reverse(next_code[l as usize], l as u32);
-            next_code[l as usize] += 1;
-        }
-    }
-    EncTable { codes, lens, is_single: false }
-}
-
-enum Token {
-    Lit(u32),
-    Match { len: usize, dist: usize },
-}
-
-/// Encodes `Tex2D` as a standards-compliant RFC 9649 WebP Lossless (`VP8L`) file!
-pub fn encode_webp_lossless(tex: &Tex2D, srgb: bool) -> Vec<u8> {
-    let w = tex.width.clamp(1, 16384) as usize;
-    let h = tex.height.clamp(1, 16384) as usize;
-    let total = w * h;
-
-    let mut pixels = Vec::with_capacity(total);
-    let mut alpha_used = false;
-    for i in 0..total {
-        let p = tex.data.get(i).copied().unwrap_or([0.0, 0.0, 0.0, 1.0]);
-        let r = if srgb { lin_to_srgb_u8(p[0]) } else { (p[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8 };
-        let g = if srgb { lin_to_srgb_u8(p[1]) } else { (p[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8 };
-        let b = if srgb { lin_to_srgb_u8(p[2]) } else { (p[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8 };
-        let a = (p[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-        if a < 255 {
-            alpha_used = true;
-        }
-        // Apply Subtract-Green decorrelation transform (`r -= g`, `b -= g`).
-        let rg = r.wrapping_sub(g);
-        let bg = b.wrapping_sub(g);
-        pixels.push(((a as u32) << 24) | ((rg as u32) << 16) | ((g as u32) << 8) | (bg as u32));
-    }
-
-    // Fast 1-pass LZ77 hash-chain match finder (4096-pixel max match, 16K hash table).
-    const HASH_BITS: u32 = 14;
-    const HASH_SIZE: usize = 1 << HASH_BITS;
-    let mut head = vec![u32::MAX; HASH_SIZE];
-    let mut tokens: Vec<Token> = Vec::with_capacity(total / 2 + 16);
-    let mut green_freq = [0u32; 280];
-    let mut red_freq = [0u32; 256];
-    let mut blue_freq = [0u32; 256];
-    let mut alpha_freq = [0u32; 256];
-    let mut dist_freq = [0u32; 40];
-
-    #[inline]
-    fn hash2(a: u32, b: u32) -> usize {
-        let h = a.wrapping_mul(0x1e35_a7bd) ^ b.wrapping_mul(0x9e37_79b1);
-        (h >> (32 - HASH_BITS)) as usize
-    }
-
-    let mut i = 0usize;
-    while i < total {
-        let mut best_len = 0usize;
-        let mut best_dist = 0usize;
-        if i + 2 <= total {
-            let max_l = (total - i).min(4096);
-            // Check fast RLE (distance 1) and row-above (distance w) plus hash candidate.
-            let cands = [
-                if i >= 1 { Some(i - 1) } else { None },
-                if i >= w { Some(i - w) } else { None },
-                {
-                    let hidx = hash2(pixels[i], pixels[i + 1]);
-                    let prev = head[hidx];
-                    head[hidx] = i as u32;
-                    if prev != u32::MAX { Some(prev as usize) } else { None }
-                },
-            ];
-            for cand in cands.into_iter().flatten() {
-                let dist = i - cand;
-                if dist == 0 || dist > 65536 {
-                    continue;
-                }
-                if pixels[cand] != pixels[i] || pixels[cand + 1] != pixels[i + 1] {
-                    continue;
-                }
-                let mut l = 2usize;
-                while l < max_l && pixels[cand + l] == pixels[i + l] {
-                    l += 1;
-                }
-                if l > best_len {
-                    best_len = l;
-                    best_dist = dist;
-                    if best_len >= 256 {
-                        break;
-                    }
-                }
-            }
-        }
-        if best_len >= 3 {
-            let (lsym, _, _) = encode_prefix_val(best_len);
-            let (dsym, _, _) = encode_prefix_val(best_dist + 120);
-            green_freq[256 + lsym as usize] += 1;
-            dist_freq[dsym as usize] += 1;
-            tokens.push(Token::Match { len: best_len, dist: best_dist });
-            i += best_len;
-        } else {
-            let p = pixels[i];
-            green_freq[((p >> 8) & 0xFF) as usize] += 1;
-            red_freq[((p >> 16) & 0xFF) as usize] += 1;
-            blue_freq[(p & 0xFF) as usize] += 1;
-            alpha_freq[((p >> 24) & 0xFF) as usize] += 1;
-            tokens.push(Token::Lit(p));
-            i += 1;
-        }
-    }
-
-    let mut bw = BitWriter::with_capacity(total + 512);
-    bw.write_bits(0x2F, 8); // VP8L signature
-    bw.write_bits((w - 1) as u32, 14);
-    bw.write_bits((h - 1) as u32, 14);
-    bw.write_bits(if alpha_used { 1 } else { 0 }, 1);
-    bw.write_bits(0, 3); // version = 0
-
-    // Header transform: Subtract-Green (type 2), then end of transforms (0).
-    bw.write_bits(1, 1);
-    bw.write_bits(2, 2);
-    bw.write_bits(0, 1);
-
-    bw.write_bits(0, 1); // use_color_cache = 0
-    bw.write_bits(0, 1); // use_meta_huffman = 0
-
-    let g_enc = write_prefix_tree(&mut bw, &green_freq);
-    let r_enc = write_prefix_tree(&mut bw, &red_freq);
-    let b_enc = write_prefix_tree(&mut bw, &blue_freq);
-    let a_enc = write_prefix_tree(&mut bw, &alpha_freq);
-    let d_enc = write_prefix_tree(&mut bw, &dist_freq);
-
-    for tok in tokens {
-        match tok {
-            Token::Lit(p) => {
-                let g = ((p >> 8) & 0xFF) as usize;
-                let r = ((p >> 16) & 0xFF) as usize;
-                let b = (p & 0xFF) as usize;
-                let a = ((p >> 24) & 0xFF) as usize;
-                if !g_enc.is_single { bw.write_bits(g_enc.codes[g], g_enc.lens[g] as u32); }
-                if !r_enc.is_single { bw.write_bits(r_enc.codes[r], r_enc.lens[r] as u32); }
-                if !b_enc.is_single { bw.write_bits(b_enc.codes[b], b_enc.lens[b] as u32); }
-                if !a_enc.is_single { bw.write_bits(a_enc.codes[a], a_enc.lens[a] as u32); }
-            }
-            Token::Match { len, dist } => {
-                let (lsym, leb, lev) = encode_prefix_val(len);
-                let gsym = 256 + lsym as usize;
-                if !g_enc.is_single { bw.write_bits(g_enc.codes[gsym], g_enc.lens[gsym] as u32); }
-                if leb > 0 { bw.write_bits(lev, leb); }
-                let (dsym, deb, dev) = encode_prefix_val(dist + 120);
-                if !d_enc.is_single { bw.write_bits(d_enc.codes[dsym as usize], d_enc.lens[dsym as usize] as u32); }
-                if deb > 0 { bw.write_bits(dev, deb); }
-            }
-        }
-    }
-
-    let vp8l_bytes = bw.finish();
-    let pad = vp8l_bytes.len() & 1;
-    let riff_size = (4 + 8 + vp8l_bytes.len() + pad) as u32;
-    let mut out = Vec::with_capacity(12 + 8 + vp8l_bytes.len() + pad);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&riff_size.to_le_bytes());
-    out.extend_from_slice(b"WEBP");
-    out.extend_from_slice(b"VP8L");
-    out.extend_from_slice(&(vp8l_bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(&vp8l_bytes);
-    if pad == 1 {
-        out.push(0);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::webp_encode::encode_webp_lossless;
 
     #[test]
     fn webp_vp8l_lossless_roundtrip_srgb_alpha_and_gradients() {

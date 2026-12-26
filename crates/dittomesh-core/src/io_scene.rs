@@ -440,23 +440,35 @@ pub fn exported_clips(mesh: &Mesh, skeleton: &Skeleton) -> Option<(Mesh, Skeleto
     Some((mesh.at_rest()?, skeleton.clone()))
 }
 
+/// The format of the textures in a `.glb`. Channels that need more than 256 steps are PNG in any case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextureFormat {
+    /// Lossless and the smallest, with `EXT_texture_webp`. Programs without that extension can't open the file.
+    #[default]
+    Webp,
+    /// Lossless, for every program.
+    Png,
+    /// Colours lose a little. Everything else, and colours with transparency, is PNG.
+    Jpeg,
+}
+
 /// Exports a full **glTF 2.0 `.glb`** containing Mesh (`POSITION`, `NORMAL`, `TANGENT`, `TEXCOORD_0`, `COLOR_0`,
 /// `JOINTS_0`, `WEIGHTS_0`), optional **`Skeleton` hierarchy + Inverse Bind Matrices**, and its clips, with those of `actions`
 /// after them. `mesh` is the shape at rest, and the nodes have the pose of the skeleton.
 pub fn export_glb_scene(mesh: &Mesh, skeleton: Option<&Skeleton>, actions: &[RigAction]) -> Vec<u8> {
-    export_glb_scene_with_pbr(mesh, skeleton, actions, None, false)
+    export_glb_scene_with_pbr(mesh, skeleton, actions, None, TextureFormat::Png)
 }
 
 /// Exports a full **glTF 2.0 `.glb`** with optional embedded PBR textures (`baseColor`, `metallicRoughness` + `occlusion`,
-/// `normal`, `emissive`). When `use_webp` is true, embeds RFC 9649 lossless WebP images using Khronos `EXT_texture_webp`!
+/// `normal`, `emissive`).
 pub fn export_glb_scene_with_pbr(
     mesh: &Mesh,
     skeleton: Option<&Skeleton>,
     actions: &[RigAction],
     pbr: Option<&PbrTextureSet>,
-    use_webp: bool,
+    format: TextureFormat,
 ) -> Vec<u8> {
-    write_glb(mesh, skeleton, actions, pbr.map_or(SceneMaps::None, SceneMaps::One), use_webp)
+    write_glb(mesh, skeleton, actions, pbr.map_or(SceneMaps::None, SceneMaps::One), format)
 }
 
 /// Exports a `.glb` with what the layers of `stack` show. While these still hold separate maps for the material slots
@@ -466,9 +478,9 @@ pub fn export_glb_scene_painted(
     skeleton: Option<&Skeleton>,
     actions: &[RigAction],
     stack: &MaterialLayerStack,
-    use_webp: bool,
+    format: TextureFormat,
 ) -> Vec<u8> {
-    export_glb_scene_with_stacks(mesh, skeleton, actions, &[(None, stack)], use_webp)
+    export_glb_scene_with_stacks(mesh, skeleton, actions, &[(None, stack)], format)
 }
 
 /// [`export_glb_scene_painted`] for a mesh with several sets of layers, each with the material slot that it belongs to.
@@ -477,12 +489,12 @@ pub fn export_glb_scene_with_stacks(
     skeleton: Option<&Skeleton>,
     actions: &[RigAction],
     stacks: &[(Option<u32>, &MaterialLayerStack)],
-    use_webp: bool,
+    format: TextureFormat,
 ) -> Vec<u8> {
-    write_glb(mesh, skeleton, actions, SceneMaps::of(stacks), use_webp)
+    write_glb(mesh, skeleton, actions, SceneMaps::of(stacks), format)
 }
 
-fn write_glb(mesh: &Mesh, skeleton: Option<&Skeleton>, actions: &[RigAction], maps: SceneMaps, use_webp: bool) -> Vec<u8> {
+fn write_glb(mesh: &Mesh, skeleton: Option<&Skeleton>, actions: &[RigAction], maps: SceneMaps, format: TextureFormat) -> Vec<u8> {
     let g = &mesh.geom;
     let mesh_vc = g.vertex_count();
     // glTF multiplies vertex colours with the base colour, which already has them once the mesh is painted.
@@ -637,7 +649,7 @@ fn write_glb(mesh: &Mesh, skeleton: Option<&Skeleton>, actions: &[RigAction], ma
     }
 
     // 7. A material for every slot, with its textures
-    let materials = gltf_materials::write(mesh, &parts, &maps, use_webp, &mut bin, &mut bvs);
+    let materials = gltf_materials::write(mesh, &parts, &maps, format, &mut bin, &mut bvs);
     // Blender numbers the materials by the primitives that use them, so those come in the order of the materials.
     let mut order: Vec<usize> = (0..parts.len()).collect();
     order.sort_by_key(|&part| materials.of_parts.get(part));
@@ -2463,7 +2475,7 @@ mod webp_glb_tests {
         }
 
         // 1. Khronos EXT_texture_webp GLB roundtrip!
-        let glb_webp = export_glb_scene_with_pbr(&mesh, None, &[], Some(&set), true);
+        let glb_webp = export_glb_scene_with_pbr(&mesh, None, &[], Some(&set), TextureFormat::Webp);
         let json_len = u32::from_le_bytes(glb_webp[12..16].try_into().unwrap()) as usize;
         let json_str = std::str::from_utf8(&glb_webp[20..20 + json_len]).unwrap();
         assert!(json_str.contains("EXT_texture_webp"), "GLB must declare EXT_texture_webp");
@@ -2479,7 +2491,7 @@ mod webp_glb_tests {
         assert!((tex_w.emissive.data[0][0] - 0.4).abs() < 0.015);
 
         // 2. Standard PNG GLB fallback roundtrip!
-        let glb_png = export_glb_scene_with_pbr(&mesh, None, &[], Some(&set), false);
+        let glb_png = export_glb_scene_with_pbr(&mesh, None, &[], Some(&set), TextureFormat::Png);
         let reimp_png = import_glb_scene(&glb_png).expect("import PNG GLB");
         let tex_p = reimp_png.pbr_textures.expect("decoded PNG PBR texture set");
         assert!((tex_p.base_color.data[0][0] - 0.8).abs() < 0.015);
@@ -2500,7 +2512,7 @@ mod webp_glb_tests {
         set.custom.insert("Subsurface".into(), Tex2D::new(8, 8, [0.4, 0.4, 0.4, 1.0]));
         set.custom.insert("Opacity".into(), Tex2D::new(8, 8, [0.5, 0.5, 0.5, 1.0]));
 
-        let glb = export_glb_scene_with_pbr(&mesh, None, &[], Some(&set), false);
+        let glb = export_glb_scene_with_pbr(&mesh, None, &[], Some(&set), TextureFormat::Png);
         let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
         let json_str = std::str::from_utf8(&glb[20..20 + json_len]).unwrap();
         assert!(json_str.contains("KHR_materials_clearcoat"));

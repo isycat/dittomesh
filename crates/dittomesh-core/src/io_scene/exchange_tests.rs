@@ -181,7 +181,7 @@ fn glb_writes_linear_colours_and_none_beside_a_painted_texture() {
     let back = import_glb_scene(&file).unwrap().mesh;
     assert!((back.attrs.color0_vertex().unwrap()[0][0] - 0.5).abs() < 1e-5);
 
-    let painted = export_glb_scene_with_pbr(&cube, None, &[], Some(&PbrTextureSet::new(4, 4)), false);
+    let painted = export_glb_scene_with_pbr(&cube, None, &[], Some(&PbrTextureSet::new(4, 4)), TextureFormat::Png);
     assert!(attributes(&json_of(&painted)).get("COLOR_0").is_none(), "viewers would multiply the two");
 }
 
@@ -661,7 +661,7 @@ fn glb_keeps_the_material_slots() {
     let cube = two_material_cube();
     let set = PbrTextureSet::new(4, 4);
     for maps in [None, Some(&set)] {
-        let file = export_glb_scene_with_pbr(&cube, None, &[], maps, false);
+        let file = export_glb_scene_with_pbr(&cube, None, &[], maps, TextureFormat::Png);
         let json = json_of(&file);
         let primitives = list(&list(&json, "meshes")[0], "primitives");
         let materials: Vec<_> = primitives.iter().map(|p| p.get("material").and_then(Json::as_usize)).collect();
@@ -688,7 +688,7 @@ fn glb_gives_every_material_its_own_maps() {
     stack.set_slot_maps(layer, 1, flat(1, 0x0000_FF00));
     stack.set_slot_maps(layer, 2, flat(8, 0x00FF_0000));
     stack.evaluate_dirty();
-    let json = json_of(&export_glb_scene_painted(&cube, None, &[], &stack, false));
+    let json = json_of(&export_glb_scene_painted(&cube, None, &[], &stack, TextureFormat::Png));
     let materials = list(&json, "materials");
     let look = |slot: usize| materials[slot].get("pbrMetallicRoughness").unwrap();
     let texture = |slot: usize| look(slot).get("baseColorTexture").and_then(|t| t.get("index")).and_then(Json::as_usize);
@@ -859,7 +859,7 @@ fn glb_has_a_material_for_every_uv_tile() {
     for (i, px) in stack.composite.base_color.data.iter_mut().enumerate() {
         *px = if i % 16 < 8 { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 1.0, 1.0] };
     }
-    let file = export_glb_scene_painted(&mesh, None, &[], &stack, false);
+    let file = export_glb_scene_painted(&mesh, None, &[], &stack, TextureFormat::Png);
     let json = json_of(&file);
     let names: Vec<_> = list(&json, "materials").iter().filter_map(|m| m.get("name").and_then(Json::as_str)).collect();
     assert_eq!(names, ["Coat.1001", "Coat.1002"]);
@@ -873,13 +873,13 @@ fn glb_has_a_material_for_every_uv_tile() {
     // The number of a slot stays the same.
     let mut both = two_tiles();
     both.material_names = vec!["Coat".into(), "Eyes".into()];
-    let json = json_of(&export_glb_scene_painted(&both, None, &[], &stack, false));
+    let json = json_of(&export_glb_scene_painted(&both, None, &[], &stack, TextureFormat::Png));
     let names: Vec<_> = list(&json, "materials").iter().filter_map(|m| m.get("name").and_then(Json::as_str)).collect();
     assert_eq!(names, ["Coat.1001", "Eyes", "Coat.1002"]);
 
     // So do programs that count by the primitives.
     both.attrs.set_column(AttrDomain::Face, semantic::MATERIAL_SLOT, AttrColumn::U32(vec![0, 1, 0, 0]));
-    let json = json_of(&export_glb_scene_painted(&both, None, &[], &stack, false));
+    let json = json_of(&export_glb_scene_painted(&both, None, &[], &stack, TextureFormat::Png));
     let order: Vec<_> = list(&list(&json, "meshes")[0], "primitives").iter().filter_map(|p| p.get("material").and_then(Json::as_usize)).collect();
     assert_eq!(order, [0, 1, 2]);
 
@@ -887,7 +887,7 @@ fn glb_has_a_material_for_every_uv_tile() {
     let mut right = two_tiles();
     let uvs = right.extract_triangle_uvs().into_iter().map(|[u, v]| [u / 2.0 + 1.0, v]).collect();
     right.attrs.set_column(AttrDomain::Corner, semantic::UV0, AttrColumn::Vec2(uvs));
-    let file = export_glb_scene_painted(&right, None, &[], &stack, false);
+    let file = export_glb_scene_painted(&right, None, &[], &stack, TextureFormat::Png);
     let json = json_of(&file);
     assert_eq!(list(&json, "materials").len(), 1);
     assert!(is_near(&texel(&json, &file, "Coat_base_color", 0, true), &[0.0, 0.0, 1.0]));
@@ -922,7 +922,7 @@ fn glb_keeps_bright_glow_and_every_channel() {
     let mut cube = make_cube(1.0);
     cube.uv_smart_project(1.0, 0.02);
     let stack = stack_with_channels();
-    let file = export_glb_scene_painted(&cube, None, &[], &stack, false);
+    let file = export_glb_scene_painted(&cube, None, &[], &stack, TextureFormat::Png);
     let json = json_of(&file);
     let material = &list(&json, "materials")[0];
     let strength = material.get("extensions").and_then(|e| e.get("KHR_materials_emissive_strength")).and_then(|e| e.get("emissiveStrength"));
@@ -966,7 +966,7 @@ fn glb_has_reflections_and_thin_films_where_gltf_puts_them() {
         stack.set_fill_custom_channel(layer, name, [value, value, value, 1.0]);
     }
     stack.evaluate_full();
-    let file = export_glb_scene_painted(&cube, None, &[], &stack, false);
+    let file = export_glb_scene_painted(&cube, None, &[], &stack, TextureFormat::Png);
     let json = json_of(&file);
     let extensions = list(&json, "materials")[0].get("extensions").unwrap();
     let number = |extension: &str, field: &str| extensions.get(extension).and_then(|e| e.get(field)).and_then(Json::as_f64).unwrap() as f32;
@@ -991,12 +991,12 @@ fn glb_keeps_fine_steps_and_height_beyond_the_range_of_a_picture() {
         stack.set_fill_custom_channel(layer, name, [value, value, value, 1.0]);
     }
     stack.evaluate_full();
-    let plain = json_of(&export_glb_scene_painted(&cube, None, &[], &stack, false));
+    let plain = json_of(&export_glb_scene_painted(&cube, None, &[], &stack, TextureFormat::Png));
     assert!(plain.get("extensions").is_none(), "without a height or channels of its own, it needs no graph");
 
     stack.composite.height.data.iter_mut().enumerate().for_each(|(i, px)| *px = [i as f32 / 10.0 - 0.3]);
-    for webp in [false, true] {
-        let file = export_glb_scene_painted(&cube, None, &[], &stack, webp);
+    for format in [TextureFormat::Webp, TextureFormat::Png, TextureFormat::Jpeg] {
+        let file = export_glb_scene_painted(&cube, None, &[], &stack, format);
         let json = json_of(&file);
         let fine = |image: &str, at: usize, value: f32| {
             let found = texel(&json, &file, image, 0, false)[at];
@@ -1008,6 +1008,31 @@ fn glb_keeps_fine_steps_and_height_beyond_the_range_of_a_picture() {
         let height = import_glb_scene(&file).unwrap().pbr_textures.unwrap().height;
         assert!(height.data.iter().enumerate().all(|(i, px)| (px[0] - (i as f32 / 10.0 - 0.3)).abs() < 1e-4), "{:?}", height.data);
     }
+}
+
+#[test]
+fn glb_textures_have_the_chosen_format_where_it_keeps_them_right() {
+    let mut cube = make_cube(1.0);
+    cube.uv_smart_project(1.0, 0.02);
+    let mut stack = stack_with_channels();
+    let kinds = |stack: &MaterialLayerStack, format| {
+        let json = json_of(&export_glb_scene_painted(&cube, None, &[], stack, format));
+        let kind = |i: &Json| (i.get("name").and_then(Json::as_str).unwrap().replace("Material_", ""), i.get("mimeType").and_then(Json::as_str).unwrap()["image/".len()..].to_string());
+        let required = json.get("extensionsRequired").is_some();
+        (list(&json, "images").iter().map(kind).collect::<std::collections::BTreeMap<_, _>>(), required)
+    };
+    let (png, required) = kinds(&stack, TextureFormat::Png);
+    assert!(png.values().all(|kind| kind == "png") && !required);
+    let (webp, required) = kinds(&stack, TextureFormat::Webp);
+    let fine: Vec<_> = webp.iter().filter(|(_, kind)| *kind != "webp").map(|(name, _)| name.as_str()).collect();
+    assert_eq!(fine, ["Flow", "emission_mask_2", "height"], "more than 256 steps");
+    assert!(required);
+    let (jpeg, required) = kinds(&stack, TextureFormat::Jpeg);
+    let colors: Vec<_> = jpeg.iter().filter(|(_, kind)| *kind == "jpeg").map(|(name, _)| name.as_str()).collect();
+    assert_eq!(colors, ["base_color", "emission_color"]);
+    assert!(!required && jpeg.values().all(|kind| kind != "webp"));
+    stack.composite.base_color.data[0][3] = 0.5;
+    assert_eq!(kinds(&stack, TextureFormat::Jpeg).0["base_color"], "png", "JPEG has no transparency");
 }
 
 #[test]
